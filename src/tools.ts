@@ -3,7 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { currentDateInfo } from "./dates.js";
 import { DwApiClient, DwApiError, seg } from "./dwApi.js";
-import { capMaterialPOLines, capOverdueLines } from "./shape.js";
+import { capMaterialPOLines, capOverdueLines, capShopReleases } from "./shape.js";
 
 const READ_ONLY = {
   readOnlyHint: true,
@@ -51,9 +51,11 @@ export function registerTools(server: McpServer, api: DwApiClient, options: Tool
     {
       title: "Get current date",
       description:
-        "Returns today's date plus ready-made date ranges (this/last week Monday-Sunday, this/last month). " +
-        "Call this FIRST whenever a question uses a relative date such as 'last week', 'yesterday' or 'this month', " +
-        "then pass concrete yyyy-MM-dd values to get_employee_hours. Note get_employee_hours treats endDate as EXCLUSIVE.",
+        "Returns today's date plus ready-made date ranges (the past 7 days, this/last week Monday-Sunday, this/last month). " +
+        "Call this FIRST whenever a question uses a relative date such as 'last week', 'the past week', 'yesterday' or " +
+        "'this month', then pass concrete yyyy-MM-dd values to the date-range tools (get_employee_hours, get_shop_releases). " +
+        "Those tools treat endDate as EXCLUSIVE. 'Last week' = lastWeekStart to lastWeekEndExclusive; 'the past week' = " +
+        "pastWeekStart to tomorrow.",
       inputSchema: {},
       annotations: { ...READ_ONLY, title: "Get current date" },
     },
@@ -174,6 +176,51 @@ export function registerTools(server: McpServer, api: DwApiClient, options: Tool
     async ({ project, maxPOLinesPerWorkOrder }) =>
       run(async () =>
         capMaterialPOLines(await api.get("/api/workorders/material-availability", { project }), maxPOLinesPerWorkOrder ?? 10),
+      ),
+  );
+
+  // ------------------------------------------------------------ shop releases
+  server.registerTool(
+    "get_shop_releases",
+    {
+      title: "Shop releases released and processed",
+      description:
+        'Shop releases Tekla issued in a date range, and how many have been imported into StruMIS. Answers "What shop releases ' +
+        'were released in the past week?" and "How many shop releases were processed last week?". A release is RELEASED when Tekla ' +
+        "issues it (the window applies to that issue date) and PROCESSED when its assemblies have been imported into StruMIS " +
+        "(workorder assignment follows the import). Releases that show only in E2P's Tekla Assembly Inquiry but not in StruMIS are " +
+        "'Not imported' (or 'Partly imported' if only some assemblies made it) - these are the ones still waiting to be processed. " +
+        "Relative dates are not understood: call get_current_date first ('the past week' = pastWeekStart to tomorrow; 'last week' = " +
+        "lastWeekStart to lastWeekEndExclusive; endDate is EXCLUSIVE). The summary always covers every release: use releases for the " +
+        "count released, importedReleases for fully processed, partlyImportedReleases and notImportedReleases for the rest, and " +
+        "report new releases and revisions (re-issues of earlier releases) separately - ask which the user means if unclear. The " +
+        "release list is capped (default 60) with unprocessed releases first; check releasesTruncated. IMPORTANT: this is a DAILY " +
+        "SNAPSHOT, not live. If dataFreshness.stale is true, tell the user dataFreshness.warning - releases issued or imported since " +
+        "the last good refresh will be missing, so the 'not imported' list may include releases that have since been imported.",
+      inputSchema: {
+        startDate: isoDate("Inclusive start of the window (yyyy-MM-dd): the first day releases were issued."),
+        endDate: isoDate("EXCLUSIVE end of the window (yyyy-MM-dd). Maximum range 92 days. Future dates are ignored."),
+        project: z.string().optional().describe('Optional project code to limit to one project, e.g. "24-154".'),
+        releaseType: z
+          .enum(["New", "Revision"])
+          .optional()
+          .describe('Optional: "New" (original releases) or "Revision" (re-issues of earlier releases). Omit for both.'),
+        maxReleases: z
+          .number()
+          .int()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe("Cap on releases listed in detail (default 60). Summary counts are always complete."),
+      },
+      annotations: { ...READ_ONLY, title: "Shop releases released and processed" },
+    },
+    async ({ startDate, endDate, project, releaseType, maxReleases }) =>
+      run(async () =>
+        capShopReleases(
+          await api.get("/api/shop-releases", { startDate, endDate, project, releaseType }),
+          maxReleases ?? 60,
+        ),
       ),
   );
 

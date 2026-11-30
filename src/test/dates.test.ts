@@ -12,6 +12,16 @@ test("week boundaries for a Wednesday", () => {
   assert.equal(info.isoWeek, 48);
 });
 
+test("'the past week' and 'through today' boundaries", () => {
+  const info = currentDateInfo(new Date("2026-11-25T15:00:00Z"), "America/Toronto");
+  assert.equal(info.pastWeekStart, "2026-11-18"); // same weekday last week
+  assert.equal(info.tomorrow, "2026-11-26"); // exclusive end for a range running through today
+  // month and year rollovers
+  const edge = currentDateInfo(new Date("2026-12-31T15:00:00Z"), "America/Toronto");
+  assert.equal(edge.tomorrow, "2027-01-01");
+  assert.equal(edge.pastWeekStart, "2026-12-24");
+});
+
 test("time zone decides the calendar date, not UTC", () => {
   // 03:00 UTC on the 26th is still the evening of the 25th in Toronto.
   const info = currentDateInfo(new Date("2026-11-26T03:00:00Z"), "America/Toronto");

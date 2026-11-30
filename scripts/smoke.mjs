@@ -56,6 +56,15 @@ if (today) {
   });
 }
 await call("get_plant_headcount", { plantName: "Dartnall" });
+if (today) {
+  await call("get_shop_releases", { startDate: today.pastWeekStart, endDate: today.tomorrow });
+  await call("get_shop_releases", {
+    startDate: today.lastWeekStart,
+    endDate: today.lastWeekEndExclusive,
+    releaseType: "New",
+    maxReleases: 5,
+  });
+}
 await call("get_material_availability_status", {});
 
 await client.close();

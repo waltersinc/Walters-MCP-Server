@@ -66,6 +66,27 @@ function fakeDwApi(req: IncomingMessage, res: ServerResponse): void {
       note: "n",
     });
   }
+  if (url.pathname === "/api/shop-releases") {
+    const start = url.searchParams.get("startDate") ?? "";
+    const end = url.searchParams.get("endDate") ?? "";
+    if (end <= start) return json(res, 400, { error: "endDate must be after startDate (endDate is exclusive)." });
+    // Deliberately in the "wrong" order (imported first) so the cap's sort has something to fix.
+    const mk = (releaseNo: string, issuedDate: string, importStatus: string) => ({
+      organization: "Walters", project: "24-154", releaseNo, releaseType: "New", issuedDate, importStatus,
+    });
+    return json(res, 200, {
+      summary: { releases: 5, importedReleases: 2, partlyImportedReleases: 1, notImportedReleases: 2 },
+      dataFreshness: { stale: true, warning: "The most recent daily refresh FAILED." },
+      releases: [
+        mk("210", "2026-11-24", "Imported"),
+        mk("211", "2026-11-24", "Imported"),
+        mk("212", "2026-11-25", "Partly imported"),
+        mk("219", "2026-11-27", "Not imported"),
+        mk("218", "2026-11-26", "Not imported"),
+      ],
+      note: "n",
+    });
+  }
   if (url.pathname === "/api/workorders/A%2FB/completion") {
     return json(res, 200, { workOrder: "A/B" });
   }
@@ -194,6 +215,7 @@ test("lists all tools, each marked read-only", async () => {
     "get_project_overdue_purchase_orders",
     "get_project_purchase_order_count",
     "get_project_tonnage",
+    "get_shop_releases",
     "get_tag_hours",
     "get_tag_workers",
     "get_workorder_completion",
@@ -316,6 +338,79 @@ test("material-availability PO lines are capped per WorkOrder, ready WorkOrders 
   assert.equal(waiting.outstandingPOLinesTruncated, true);
   assert.equal(body.readyToProcess[0].outstandingPOs, null);
   assert.equal(body.note, "n");
+  await client.close();
+});
+
+test("get_shop_releases sends the window and filters to the DW API", async () => {
+  const client = await connect();
+  seen.length = 0;
+  const result = await client.callTool({
+    name: "get_shop_releases",
+    arguments: { startDate: "2026-11-23", endDate: "2026-12-01", project: "24-154", releaseType: "New" },
+  });
+  assert.notEqual(result.isError, true);
+  const call = seen.find((s) => s.url.startsWith("/api/shop-releases"));
+  assert.equal(call?.url, "/api/shop-releases?startDate=2026-11-23&endDate=2026-12-01&project=24-154&releaseType=New");
+  assert.equal(call?.authorization, basic(DW_USER, DW_PASS));
+
+  seen.length = 0;
+  await client.callTool({ name: "get_shop_releases", arguments: { startDate: "2026-11-23", endDate: "2026-12-01" } });
+  assert.equal(
+    seen.find((s) => s.url.startsWith("/api/shop-releases"))?.url,
+    "/api/shop-releases?startDate=2026-11-23&endDate=2026-12-01",
+    "omitted optional filters must not be sent",
+  );
+  await client.close();
+});
+
+test("get_shop_releases puts unprocessed releases first when it has to truncate, and keeps the summary and warning", async () => {
+  const client = await connect();
+  const body = JSON.parse(
+    textOf(
+      await client.callTool({
+        name: "get_shop_releases",
+        arguments: { startDate: "2026-11-23", endDate: "2026-12-01", maxReleases: 3 },
+      }),
+    ),
+  );
+  assert.equal(body.releasesTotal, 5);
+  assert.equal(body.releasesReturned, 3);
+  assert.equal(body.releasesTruncated, true);
+  assert.deepEqual(
+    body.releases.map((r: { releaseNo: string }) => r.releaseNo),
+    ["218", "219", "212"], // Not imported (oldest first), then Partly imported - the Imported ones are what got cut
+  );
+  assert.equal(body.summary.notImportedReleases, 2, "summary must stay complete");
+  assert.match(body.dataFreshness.warning, /FAILED/, "the freshness warning must reach the model");
+
+  const all = JSON.parse(
+    textOf(await client.callTool({ name: "get_shop_releases", arguments: { startDate: "2026-11-23", endDate: "2026-12-01" } })),
+  );
+  assert.equal(all.releases.length, 5);
+  assert.equal(all.releasesTruncated, false);
+  await client.close();
+});
+
+test("get_shop_releases passes the API's date-range error through, and rejects a bad releaseType", async () => {
+  const client = await connect();
+  const reversed = await client.callTool({
+    name: "get_shop_releases",
+    arguments: { startDate: "2026-12-01", endDate: "2026-11-23" },
+  });
+  assert.equal(reversed.isError, true);
+  assert.match(textOf(reversed), /endDate must be after startDate/);
+
+  let rejected = false;
+  try {
+    const r = await client.callTool({
+      name: "get_shop_releases",
+      arguments: { startDate: "2026-11-23", endDate: "2026-12-01", releaseType: "Foo" },
+    });
+    rejected = r.isError === true;
+  } catch {
+    rejected = true;
+  }
+  assert.ok(rejected, "releaseType must be New or Revision");
   await client.close();
 });
 

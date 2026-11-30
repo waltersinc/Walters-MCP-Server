@@ -21,12 +21,13 @@ All tools are read-only. Descriptions (visible to Copilot) carry the same data c
 
 | Tool | Answers |
 |---|---|
-| `get_current_date` | Today's date plus ready-made this/last week and month ranges. Call first for any relative date. |
+| `get_current_date` | Today's date plus ready-made past-7-days, this/last week and month ranges. Call first for any relative date. |
 | `get_tag_hours` | "How many hours were spent on TAG ID 123456?" |
 | `get_tag_workers` | "Who worked on Tag ID 12322?" |
 | `get_workorder_hours` | "How many hours did it take to Fit workorder 143256?" |
 | `get_workorder_completion` | "What % is workorder X fit/fab/paint/ship complete?" |
 | `get_material_availability_status` | "Give me a status of workorders material availability" (ready vs. waiting on POs) |
+| `get_shop_releases` | "What shop releases were released in the past week?" / "How many shop releases were processed last week?" (released = issued in Tekla; processed = imported into StruMIS) |
 | `get_employee_hours` | "How many hours did Chris Beach work last week?" |
 | `get_plant_headcount` | "How many people work at the Dartnall plant?" (a proxy, not true headcount) |
 | `list_active_projects` | "List all active projects." |
@@ -38,8 +39,13 @@ Behaviour worth knowing:
 
 - **Long lists are capped** so Copilot isn't flooded: overdue PO `lines` default to 25 (`maxLines`, max 200;
   one live project has 3,000+), and `get_material_availability_status` lists up to 10 outstanding PO lines per
-  WorkOrder (`maxPOLinesPerWorkOrder`). Counts and per-currency totals always cover everything, and the response
-  says when it was truncated.
+  WorkOrder (`maxPOLinesPerWorkOrder`), and `get_shop_releases` lists up to 60 releases (`maxReleases`) with the
+  not-yet-imported ones first so truncation never hides them. Counts and per-currency totals always cover
+  everything, and the response says when it was truncated.
+- **Shop-release data is a daily snapshot**, not live: the warehouse refreshes it at about 08:30 UTC, and the
+  response carries `dataFreshness` (last good refresh, `stale`, and a warning when the latest run failed or is over
+  36 hours old). On 2026-11-30 that run failed (tempdb full) - the tool relays this so a "not imported" release isn't
+  mistaken for one that was imported since.
 - **Relative dates are resolved here, not in the API.** The DataWarehouse-API only takes concrete dates, so
   `get_current_date` gives Copilot the dates to use (`endDate` is exclusive).
 - **Errors are model-readable.** 400/404 messages from the API pass through; 5xx and network failures become
@@ -139,7 +145,7 @@ that container not running, or a firewall) - not the MCP code. `docker compose l
 4. On the **Security** tab choose **Basic authentication**. The parameter labels are only display text (`Username` /
    `Password`); when creating the connection, enter `MCP_BASIC_AUTH_USERNAME` / `MCP_BASIC_AUTH_PASSWORD`.
 5. Create the connector, then in Copilot Studio add it to your agent as a tool (**Add a tool -> Connector**). Review the
-   12 tools it exposes.
+   13 tools it exposes.
 
 **Testing in the connector's Test tab.** The tab lists two operations. `InvokeMCP` (POST) is the real one; the generated
 `GetInvokeMCP` (GET) is expected to answer `405 Method not allowed`, because this server is stateless and offers no
@@ -180,7 +186,7 @@ Things that may need a different approach, in order of likelihood:
 
 ```bash
 npm ci
-npm test          # builds, then runs 20 tests (fake DataWarehouse-API + the official MCP client over real HTTP)
+npm test          # builds, then runs 26 tests (fake DataWarehouse-API + the official MCP client over real HTTP)
 npm run typecheck
 ```
 
@@ -188,7 +194,7 @@ npm run typecheck
 src/config.ts   environment configuration
 src/auth.ts     Basic auth middleware (constant-time)
 src/dwApi.ts    DataWarehouse-API client (Basic auth, timeouts, error mapping)
-src/tools.ts    the 12 MCP tools
+src/tools.ts    the 13 MCP tools
 src/shape.ts    caps long result lists
 src/dates.ts    get_current_date logic
 src/app.ts      Express app: /mcp, /health, /ready

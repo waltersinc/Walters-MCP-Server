@@ -41,6 +41,10 @@ export interface CurrentDateInfo {
   dayOfWeek: string;
   isoWeek: number;
   isoWeekYear: number;
+  /** Tomorrow - use as the EXCLUSIVE endDate for any range that should run "through today". */
+  tomorrow: string;
+  /** Seven days before today - use as startDate for "the past week" / "the last 7 days" (through today). */
+  pastWeekStart: string;
   /** Monday of the current week. */
   thisWeekStart: string;
   /** Monday of last week - use as startDate for "last week". */
@@ -72,6 +76,8 @@ export function currentDateInfo(now: Date = new Date(), timeZone = "America/Toro
     dayOfWeek: today.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }),
     isoWeek: week,
     isoWeekYear: year,
+    tomorrow: toIso(todayMs + DAY_MS),
+    pastWeekStart: toIso(todayMs - 7 * DAY_MS),
     thisWeekStart: toIso(thisWeekStartMs),
     lastWeekStart: toIso(thisWeekStartMs - 7 * DAY_MS),
     lastWeekEndExclusive: toIso(thisWeekStartMs),
@@ -79,8 +85,9 @@ export function currentDateInfo(now: Date = new Date(), timeZone = "America/Toro
     lastMonthStart: toIso(lastMonthStartMs),
     lastMonthEndExclusive: toIso(thisMonthStartMs),
     note:
-      "Weeks run Monday-Sunday. The hours endpoints treat endDate as EXCLUSIVE, so 'last week' is " +
-      "startDate=lastWeekStart, endDate=lastWeekEndExclusive. isoWeek is the ISO-8601 week number, " +
+      "Weeks run Monday-Sunday. The date-range tools treat endDate as EXCLUSIVE, so 'last week' (the previous " +
+      "Monday-Sunday) is startDate=lastWeekStart, endDate=lastWeekEndExclusive, while 'the past week' / 'the last 7 " +
+      "days' (through today) is startDate=pastWeekStart, endDate=tomorrow. isoWeek is the ISO-8601 week number, " +
       "which may or may not match how the business numbers its priority weeks.",
   };
 }
